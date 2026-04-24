@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Фенек Прыг-Скок 🦊</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; touch-action: none; user-select: none; }
+        body { font-family: Arial, sans-serif; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); display: flex; justify-content: center; align-items: center; min-height: 100vh; overflow: hidden; }
+        #gameContainer { position: relative; width: 100%; max-width: 480px; height: 100vh; max-height: 800px; background: linear-gradient(to bottom, #87CEEB 0%, #E0F6FF 100%); box-shadow: 0 0 30px rgba(0,0,0,0.3); overflow: hidden; }
+        #gameCanvas { display: block; width: 100%; height: 100%; }
+        
+        #scoreBoard { position: absolute; top: 10px; left: 10px; background: rgba(255, 255, 255, 0.9); padding: 10px 20px; border-radius: 20px; font-size: 20px; font-weight: bold; color: #333; box-shadow: 0 2px 10px rgba(0,0,0,0.2); z-index: 10; }
+        #scoreBoard span { color: #FFD700; }
+        
+        #gameOver, #startScreen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.8); display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 20; color: white; }
+        #gameOver h1, #startScreen h1 { font-size: 32px; margin-bottom: 20px; text-align: center; }
+        #gameOver p, #startScreen p { font-size: 18px; margin-bottom: 30px; text-align: center; padding: 0 20px; line-height: 1.5; }
+        
+        .btn { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; border: none; padding: 15px 40px; font-size: 20px; border-radius: 30px; cursor: pointer; box-shadow: 0 4px 15px rgba(0,0,0,0.3); transition: transform 0.2s; }
+        .btn:hover { transform: translateY(-2px); }
+        .btn:active { transform: translateY(0); }
+        
+        #controls { position: absolute; bottom: 20px; left: 0; width: 100%; display: flex; justify-content: space-between; padding: 0 20px; pointer-events: none; z-index: 10; }
+        .control-btn { width: 70px; height: 70px; background: rgba(255, 255, 255, 0.3); border: 3px solid white; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 30px; pointer-events: auto; cursor: pointer; }
+        .control-btn:active { background: rgba(255, 255, 255, 0.6); }
+        
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="gameCanvas"></canvas>
+        
+        <div id="scoreBoard">💰 Очки: <span id="score">0</span></div>
+
+        <div id="startScreen">
+            <h1>🦊 Фенек Прыг-Скок</h1>
+            <p>Прыгай вверх!<br>🪙 Монетка = +10 очков<br>↔ Синие платформы двигаются<br>👻 Серые платформы исчезают<br>🌀 Красные пружины подбрасывают!</p>
+            <button class="btn" onclick="startGame()">Играть ▶️</button>
+        </div>
+
+        <div id="gameOver" class="hidden">
+            <h1>Игра окончена!</h1>
+            <p>Счёт: <span id="finalScore">0</span></p>
+            <button class="btn" onclick="restartGame()">Играть снова 🔄</button>
+        </div>
+
+        <div id="controls" class="hidden">
+            <div class="control-btn" id="leftBtn">⬅️</div>
+            <div class="control-btn" id="rightBtn">➡️</div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const finalScoreEl = document.getElementById('finalScore');
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOver');
+        const controls = document.getElementById('controls');
+
+        function resizeCanvas() {
+            canvas.width = canvas.offsetWidth;
+            canvas.height = canvas.offsetHeight;
+        }
+        resizeCanvas();
+        window.addEventListener('resize', resizeCanvas);
+
+        let gameRunning = false;
+        let score = 0;
+        let difficulty = 1;
+        let animationId;
+        let frameCount = 0;
+
+        const player = {
+            x: 0, y: 0, w: 50, h: 50,
+            vx: 0, vy: 0,
+            speed: 5, jumpPower: -12, gravity: 0.5,
+            facingRight: true
+        };
+
+        let platforms = [];
+        let coins = [];
+        let springs = [];
+
+        const keys = {};
+        let touchLeft = false;
+        let touchRight = false;
+
+        document.addEventListener('keydown', (e) => keys[e.key] = true);
+        document.addEventListener('keyup', (e) => keys[e.key] = false);
+
+        const leftBtn = document.getElementById('leftBtn');
+        const rightBtn = document.getElementById('rightBtn');
+
+        const addTouch = (el, flagSetter) => {
+            el.addEventListener('touchstart', (e) => { e.preventDefault(); flagSetter(true); });
+            el.addEventListener('touchend', (e) => { e.preventDefault(); flagSetter(false); });
+            el.addEventListener('mousedown', () => flagSetter(true));
+            el.addEventListener('mouseup', () => flagSetter(false));
+            el.addEventListener('mouseleave', () => flagSetter(false));
+        };
+        addTouch(leftBtn, v => touchLeft = v);
+        addTouch(rightBtn, v => touchRight = v);
+
+        function initGame() {
+            player.x = canvas.width / 2 - player.w / 2;
+            player.y = canvas.height - 150;
+            player.vx = 0; player.vy = 0;
+            score = 0; difficulty = 1; frameCount = 0;
+            
+            platforms = []; coins = []; springs = [];
+
+            // Стартовая площадка
+            for (let i = 0; i < 7; i++) {
+                const y = canvas.height - 50 - i * 100;
+                platforms.push({
+                    x: Math.random() * (canvas.width - 80),
+                    y: y, w: 80, h: 15,
+                    type: 'normal', // normal, moving, disappearing
+                    moveDir: 1, moveSpeed: 0,
+                    opacity: 1, fade: 0
+                });
+            }
+            platforms[0].x = player.x - 15;
+            platforms[0].y = player.y + 60;
+
+            // Монетки
+            for (let i = 1; i < platforms.length; i++) {
+                if (Math.random() < 0.5) {
+                    coins.push({ x: platforms[i].x + 25, y: platforms[i].y - 35, w: 30, h: 30, collected: false });
+                }
+            }
+            updateScore();
+        }
+
+        function generatePlatforms() {
+            const highestY = Math.min(...platforms.map(p => p.y));
+            
+            if (highestY > -50) {
+                const newY = highestY - (80 + Math.random() * 40);
+                
+                let type = 'normal';
+                let moveSpeed = 0;
+                
+                // Увеличил шанс появления спец-платформ, чтобы их было видно
+                if (Math.random() < 0.25) { 
+                    type = 'moving'; 
+                    moveSpeed = 2 + Math.random() * 2;
+                } else if (Math.random() < 0.2) { 
+                    type = 'disappearing'; 
+                }
+
+                const newX = Math.random() * (canvas.width - 80);
+                
+                platforms.push({
+                    x: newX, y: newY, w: 80, h: 15,
+                    type: type, moveDir: 1, moveSpeed: moveSpeed,
+                    opacity: 1, fade: 0
+                });
+
+                if (Math.random() < 0.5) {
+                    coins.push({ x: newX + 25, y: newY - 35, w: 30, h: 30, collected: false });
+                }
+
+                // Пружины появляются чаще
+                if (Math.random() < 0.15) {
+                    springs.push({ x: newX + 30, y: newY - 20, w: 20, h: 20, used: false });
+                }
+            }
+
+            // Ограничение памяти против зависаний
+            platforms = platforms.filter(p => p.y < canvas.height + 100);
+            if (platforms.length > 20) platforms = platforms.slice(-20);
+            
+            coins = coins.filter(c => c.y < canvas.height + 100 && !c.collected);
+            springs = springs.filter(s => s.y < canvas.height + 100 && !s.used);
+        }
+
+        function update() {
+            if (!gameRunning) return;
+
+            frameCount++;
+
+            if (keys['ArrowLeft'] || keys['a'] || keys['A'] || touchLeft) {
+                player.vx = -player.speed; player.facingRight = false;
+            } else if (keys['ArrowRight'] || keys['d'] || keys['D'] || touchRight) {
+                player.vx = player.speed; player.facingRight = true;
+            } else {
+                player.vx *= 0.8;
+            }
+
+            player.vy += player.gravity;
+            player.x += player.vx;
+            player.y += player.vy;
+
+            if (player.x < -player.w) player.x = canvas.width;
+            if (player.x > canvas.width) player.x = -player.w;
+
+            platforms.forEach(p => {
+                if (p.type === 'moving') {
+                    p.x += p.moveSpeed * p.moveDir;
+                    if (p.x <= 0 || p.x + p.w >= canvas.width) p.moveDir *= -1;
+                }
+
+                if (p.type === 'disappearing') {
+                    // Исчезают быстрее
+                    if (p.fade > 0) p.opacity -= 0.05;
+                }
+
+                // Коллизия
+                if (player.vy > 0 &&
+                    player.x + player.w > p.x &&
+                    player.x < p.x + p.w &&
+                    player.y + player.h > p.y &&
+                    player.y + player.h < p.y + p.h + player.vy + 5) {
+                    
+                    if (p.type === 'disappearing') {
+                        if (p.opacity > 0.5) {
+                            player.vy = player.jumpPower;
+                            p.fade = 1; // Начинает исчезать после прыжка
+                        }
+                    } else {
+                        player.vy = player.jumpPower;
+                    }
+                }
+            });
+
+            // Удаляем полностью исчезнувшие
+            platforms = platforms.filter(p => p.opacity > 0);
+
+            springs = springs.filter(s => {
+                if (!s.used &&
+                    player.vy > 0 &&
+                    player.x + player.w > s.x &&
+                    player.x < s.x + s.w &&
+                    player.y + player.h > s.y &&
+                    player.y + player.h < s.y + s.h + 15) {
+                    
+                    player.vy = player.jumpPower * 2; // Супер-прыжок
+                    return false;
+                }
+                return true;
+            });
+
+            coins = coins.filter(c => {
+                if (!c.collected &&
+                    player.x + player.w > c.x &&
+                    player.x < c.x + c.w &&
+                    player.y + player.h > c.y &&
+                    player.y < c.y + c.h) {
+                    score += 10;
+                    updateScore();
+                    return false;
+                }
+                return !c.collected;
+            });
+
+            if (player.y < canvas.height / 2) {
+                const diff = canvas.height / 2 - player.y;
+                player.y = canvas.height / 2;
+                platforms.forEach(p => p.y += diff);
+                coins.forEach(c => c.y += diff);
+                springs.forEach(s => s.y += diff);
+            }
+
+            if (player.y > canvas.height) gameOver();
+            generatePlatforms();
+        }
+
+        function drawFennec(x, y, w, h) {
+            const cx = x + w / 2; const cy = y + h / 2;
+            ctx.fillStyle = '#F4D03F';
+            ctx.beginPath(); ctx.ellipse(cx, cy + 5, w / 2.2, h / 3, 0, 0, Math.PI * 2); ctx.fill();
+            
+            ctx.fillStyle = '#F7DC6F';
+            ctx.beginPath(); ctx.ellipse(cx - 15, cy - 15, 14, 22, -0.2, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.ellipse(cx + 15, cy - 15, 14, 22, 0.2, 0, Math.PI * 2); ctx.fill();
+            
+            ctx.fillStyle = '#F1948A';
+            ctx.beginPath(); ctx.ellipse(cx - 15, cy - 15, 8, 14, -0.2, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.ellipse(cx + 15, cy - 15, 8, 14, 0.2, 0, Math.PI * 2); ctx.fill();
+            
+            ctx.fillStyle = '#F4D03F';
+            ctx.beginPath(); ctx.arc(cx, cy, 18, 0, Math.PI * 2); ctx.fill();
+            
+            ctx.fillStyle = '#2C3E50';
+            ctx.beginPath(); ctx.arc(cx - 6, cy - 2, 4, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(cx + 6, cy - 2, 4, 0, Math.PI * 2); ctx.fill();
+            
+            ctx.fillStyle = 'white';
+            ctx.beginPath(); ctx.arc(cx - 5, cy - 3, 2, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(cx + 7, cy - 3, 2, 0, Math.PI * 2); ctx.fill();
+            
+            ctx.fillStyle = '#2C3E50';
+            ctx.beginPath(); ctx.arc(cx, cy + 3, 3, 0, Math.PI * 2); ctx.fill();
+            
+            ctx.strokeStyle = '#2C3E50'; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.arc(cx, cy + 4, 7, 0.2, Math.PI - 0.2); ctx.stroke();
+            
+            ctx.fillStyle = '#F7DC6F';
+            const tailX = player.facingRight ? cx + 28 : cx - 28;
+            ctx.beginPath(); ctx.ellipse(tailX, cy + 10, 12, 8, player.facingRight ? 0.4 : -0.4, 0, Math.PI * 2); ctx.fill();
+        }
+
+        function drawSpring(s) {
+            // Визуально отличная пружина (красная, витая)
+            ctx.strokeStyle = '#ff4757';
+            ctx.lineWidth = 4;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.beginPath();
+            
+            // Рисуем "змейку" или пружинку
+            const steps = 4;
+            const stepH = s.h / steps;
+            ctx.moveTo(s.x, s.y + s.h);
+            for(let i=0; i<steps; i++) {
+                ctx.lineTo(s.x + (i%2===0 ? s.w : 0), s.y + s.h - (i * stepH));
+                ctx.lineTo(s.x + (i%2===0 ? 0 : s.w), s.y + s.h - (i * stepH) - stepH/2);
+            }
+            ctx.stroke();
+            
+            // Основание
+            ctx.fillStyle = '#555';
+            ctx.fillRect(s.x - 2, s.y + s.h - 2, s.w + 4, 4);
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            gradient.addColorStop(0, '#87CEEB'); gradient.addColorStop(1, '#E0F6FF');
+            ctx.fillStyle = gradient; ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            platforms.forEach(p => {
+                ctx.globalAlpha = p.opacity;
+                
+                if (p.type === 'normal') {
+                    ctx.fillStyle = '#8B4513'; // Коричневая
+                    ctx.fillRect(p.x, p.y, p.w, p.h);
+                    ctx.fillStyle = '#228B22'; // Трава
+                    ctx.fillRect(p.x, p.y, p.w, 4);
+                } else if (p.type === 'moving') {
+                    ctx.fillStyle = '#4169E1'; // Синяя
+                    ctx.fillRect(p.x, p.y, p.w, p.h);
+                    ctx.fillStyle = '#fff'; // Стрелочки
+                    ctx.font = '10px Arial';
+                    ctx.fillText('↔', p.x + p.w/2 - 5, p.y + 11);
+                } else if (p.type === 'disappearing') {
+                    ctx.fillStyle = '#808080'; // Серая
+                    ctx.fillRect(p.x, p.y, p.w, p.h);
+                    // Трещины
+                    ctx.strokeStyle = '#555'; ctx.lineWidth = 1;
+                    ctx.beginPath(); ctx.moveTo(p.x+10, p.y); ctx.lineTo(p.x+20, p.y+15); ctx.stroke();
+                    ctx.beginPath(); ctx.moveTo(p.x+50, p.y); ctx.lineTo(p.x+40, p.y+15); ctx.stroke();
+                }
+                ctx.globalAlpha = 1;
+            });
+
+            springs.forEach(s => drawSpring(s));
+
+            coins.forEach(c => {
+                ctx.fillStyle = '#FFD700';
+                ctx.beginPath(); ctx.arc(c.x + c.w / 2, c.y + c.h / 2, c.w / 2, 0, Math.PI * 2); ctx.fill();
+                ctx.strokeStyle = '#FFA500'; ctx.lineWidth = 2; ctx.stroke();
+                ctx.fillStyle = '#FFA500'; ctx.font = 'bold 16px Arial'; ctx.textAlign = 'center';
+                ctx.fillText('$', c.x + c.w / 2, c.y + c.h / 2 + 5);
+            });
+
+            drawFennec(player.x, player.y, player.w, player.h);
+        }
+
+        function gameLoop() {
+            if (!gameRunning) return;
+            update(); draw();
+            animationId = requestAnimationFrame(gameLoop);
+        }
+
+        function updateScore() { scoreEl.textContent = score; }
+        function startGame() { startScreen.classList.add('hidden'); controls.classList.remove('hidden'); initGame(); gameRunning = true; gameLoop(); }
+        function gameOver() { gameRunning = false; cancelAnimationFrame(animationId); finalScoreEl.textContent = score; gameOverScreen.classList.remove('hidden'); controls.classList.add('hidden'); }
+        function restartGame() { gameOverScreen.classList.add('hidden'); controls.classList.remove('hidden'); initGame(); gameRunning = true; gameLoop(); }
+
+        resizeCanvas(); draw();
+    </script>
+</body>
+</html>
